@@ -1,1 +1,334 @@
 
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ختمية القرآن الكريم</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f3eb;color:#263b32;font-family:Tahoma,Arial,sans-serif}
+header{background:#244b3b;color:white;text-align:center;padding:30px 15px}
+header h1{font-size:25px;line-height:1.8;margin:0}
+header p{color:#e4eadf;line-height:1.8}
+main{max-width:850px;margin:22px auto;padding:0 14px}
+.card{background:white;border-radius:16px;padding:20px;margin-bottom:18px;box-shadow:0 3px 14px #0000000c}
+h2{font-size:19px;margin:0 0 15px}
+input,textarea,button{width:100%;padding:13px;border-radius:9px;border:1px solid #d5d9d2;font-size:15px;margin:7px 0;font-family:inherit}
+textarea{min-height:85px;resize:vertical}
+button{background:#285640;color:white;border:0;font-weight:bold;cursor:pointer}
+button:disabled{opacity:.5}
+.stats{display:flex;gap:10px;text-align:center}
+.stat{flex:1;background:#edf3ed;padding:14px 5px;border-radius:12px}
+.stat strong{display:block;font-size:24px}
+.parts{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.part{border:1px solid #e0e4dd;border-radius:11px;padding:9px;text-align:center;min-width:0}
+.part button{margin:0;padding:12px 4px;min-height:65px}
+.available{background:#edf5ee;color:#267343;border:1px solid #cfe2d2}
+.taken{background:#fff5e5;color:#98631c}
+.done{background:#e7f3ec;color:#267343}
+.actions button{font-size:12px;padding:9px 3px;margin-top:6px}
+.cancel{background:#a33b36;color:white}
+.finish{background:#285640;color:white}
+.note{font-size:13px;color:#66736a;line-height:1.8}
+#message{font-size:14px;line-height:1.8}
+.hidden{display:none}
+@media(max-width:480px){.parts{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+
+<header>
+<h1 id="mainTitle">ختمية القرآن الكريم</h1>
+</header>
+
+<main>
+
+<section class="card hidden" id="adminCard">
+<h2>⚙️ إعدادات المسؤول</h2>
+<p class="note">اكتب العنوان الكامل للختمية واسم الشخص المتوفّى.</p>
+<textarea id="titleInput" maxlength="200" placeholder="مثال: ختمية القرآن الكريم عن روح المرحوم ..."></textarea>
+<button onclick="saveTitle()">حفظ العنوان</button>
+<p class="note">هذه الإعدادات متاحة للمسؤول فقط.</p>
+</section>
+
+<section class="card">
+<h2>🤲 شارك في الختمية</h2>
+<p class="note">اكتب اسمك مرة واحدة، ثم اضغط على الجزء المتاح الذي تريد قراءته.</p>
+<input id="name" maxlength="50" placeholder="اكتب اسمك">
+<p id="message" aria-live="polite"></p>
+</section>
+
+<section class="card">
+<h2>📊 متابعة الختمية</h2>
+<div class="stats">
+<div class="stat"><strong id="total">30</strong><span>مجموع الأجزاء</span></div>
+<div class="stat"><strong id="reserved">0</strong><span>محجوز</span></div>
+<div class="stat"><strong id="completed">0</strong><span>تمت قراءته</span></div>
+</div>
+</section>
+
+<section class="card">
+<h2>📚 اختر الجزء الذي تريد قراءته</h2>
+<div class="parts" id="parts"></div>
+<p class="note">الأجزاء المتاحة يمكن حجزها بالضغط عليها مباشرة. بعد إتمام القراءة، اضغط على زر إتمام القراءة الخاص بحجزك.</p>
+</section>
+
+</main>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyBxwQrGxFmgJ1NYiK9Iv3MfXonuxnO97GA",
+  authDomain: "khatmet-quran-b2070.firebaseapp.com",
+  databaseURL: "https://khatmet-quran-b2070-default-rtdb.europe-west1.firebasedatabase.app/",
+  projectId: "khatmet-quran-b2070",
+  storageBucket: "khatmet-quran-b2070.firebasestorage.app",
+  messagingSenderId: "844991954478",
+  appId: "1:844991954478:web:62c8c5f4a11a21c80129bf"
+};
+
+const ADMIN_UID = "FoThrO7fOhOCwOo6nijtWIf0A9m1";
+
+firebase.initializeApp(firebaseConfig);
+
+const db = firebase.database();
+const partsRef = db.ref("parts");
+const titleRef = db.ref("settings/title");
+
+let userId = null;
+let isAdmin = false;
+let currentParts = {};
+
+function showMessage(message,color="#285640"){
+  const el=document.getElementById("message");
+  el.textContent=message;
+  el.style.color=color;
+}
+
+function renderParts(data){
+  currentParts=data||{};
+  const container=document.getElementById("parts");
+  container.innerHTML="";
+
+  let reserved=0;
+  let completed=0;
+
+  for(let i=1;i<=30;i++){
+    const number=String(i).padStart(2,"0");
+    const item=currentParts[number];
+    const box=document.createElement("div");
+    box.className="part";
+
+    const btn=document.createElement("button");
+
+    if(!item){
+      btn.className="available";
+      btn.innerHTML="الجزء "+i+"<br><small>متاح للحجز</small>";
+      btn.onclick=()=>bookPart(number);
+      box.appendChild(btn);
+    }else{
+      reserved++;
+
+      const name=document.createElement("small");
+      name.textContent="الاسم: "+item.name;
+      box.appendChild(name);
+
+      if(item.status==="done"){
+        completed++;
+        btn.className="done";
+        btn.innerHTML="الجزء "+i+"<br><small>✓ تمت القراءة</small>";
+        btn.disabled=true;
+        box.appendChild(btn);
+      }else{
+        btn.className="taken";
+        btn.innerHTML="الجزء "+i+"<br><small>محجوز</small>";
+        btn.disabled=true;
+        box.appendChild(btn);
+
+        const actions=document.createElement("div");
+        actions.className="actions";
+
+        if(userId && item.uid===userId){
+          const finish=document.createElement("button");
+          finish.className="finish";
+          finish.textContent="✓ تمت القراءة";
+          finish.onclick=()=>markDone(number);
+          actions.appendChild(finish);
+        }
+
+        if(isAdmin){
+          const cancel=document.createElement("button");
+          cancel.className="cancel";
+          cancel.textContent="إلغاء الحجز";
+          cancel.onclick=()=>cancelBooking(number);
+          actions.appendChild(cancel);
+        }
+
+        if(actions.children.length>0)box.appendChild(actions);
+      }
+
+      if(item.status==="done" && isAdmin){
+        const actions=document.createElement("div");
+        actions.className="actions";
+        const cancel=document.createElement("button");
+        cancel.className="cancel";
+        cancel.textContent="إلغاء الحجز";
+        cancel.onclick=()=>cancelBooking(number);
+        actions.appendChild(cancel);
+        box.appendChild(actions);
+      }
+    }
+
+    container.appendChild(box);
+  }
+
+  document.getElementById("reserved").textContent=reserved;
+  document.getElementById("completed").textContent=completed;
+}
+
+async function bookPart(number){
+  if(!userId){
+    showMessage("الاتصال غير جاهز، حاول بعد قليل.","#a33");
+    return;
+  }
+
+  const name=document.getElementById("name").value.trim();
+
+  if(!name){
+    showMessage("اكتب اسمك أولاً.","#a33");
+    document.getElementById("name").focus();
+    return;
+  }
+
+  showMessage("جارٍ تسجيل الحجز...");
+
+  try{
+    const ref=partsRef.child(number);
+    const result=await ref.transaction(current=>{
+      if(current===null){
+        return {
+          name:name,
+          uid:userId,
+          status:"reading",
+          createdAt:Date.now()
+        };
+      }
+      return;
+    });
+
+    if(result.committed){
+      showMessage("تم حجز الجزء بنجاح، جزاك الله خيراً ❤️");
+    }else{
+      showMessage("هذا الجزء حُجز من شخص آخر. اختر جزءاً متاحاً.","#a33");
+    }
+  }catch(error){
+    showMessage("تعذّر الحجز: "+error.message,"#a33");
+    console.error(error);
+  }
+}
+
+async function markDone(number){
+  if(!userId)return;
+  if(!confirm("هل أتممت قراءة هذا الجزء؟"))return;
+
+  try{
+    const ref=partsRef.child(number);
+    const result=await ref.transaction(current=>{
+      if(current && current.uid===userId && current.status==="reading"){
+        return {...current,status:"done"};
+      }
+      return;
+    });
+
+    if(result.committed){
+      showMessage("بارك الله فيك، تم تسجيل إتمام القراءة ❤️");
+    }else{
+      showMessage("لم يتم التحديث. تأكد أنك صاحب الحجز.","#a33");
+    }
+  }catch(error){
+    showMessage("تعذّر تحديث الحالة: "+error.message,"#a33");
+  }
+}
+
+async function cancelBooking(number){
+  if(!isAdmin){
+    showMessage("هذه الصلاحية للمسؤول فقط.","#a33");
+    return;
+  }
+
+  if(!confirm("هل أنت متأكد أنك تريد إلغاء هذا الحجز؟"))return;
+
+  try{
+    const ref=partsRef.child(number);
+    const result=await ref.transaction(current=>{
+      if(current!==null)return null;
+      return;
+    });
+
+    if(result.committed){
+      showMessage("تم إلغاء الحجز وأصبح الجزء متاحاً ❤️");
+    }else{
+      showMessage("تعذّر إلغاء الحجز.","#a33");
+    }
+  }catch(error){
+    showMessage("تعذّر إلغاء الحجز: "+error.message,"#a33");
+    console.error(error);
+  }
+}
+
+async function saveTitle(){
+  if(!isAdmin){
+    showMessage("تعديل العنوان للمسؤول فقط.","#a33");
+    return;
+  }
+
+  const title=document.getElementById("titleInput").value.trim();
+
+  if(!title){
+    showMessage("اكتب عنوان الختمية أولاً.","#a33");
+    return;
+  }
+
+  try{
+    await titleRef.set(title);
+    showMessage("تم حفظ عنوان الختمية ❤️");
+  }catch(error){
+    showMessage("تعذّر حفظ العنوان: "+error.message,"#a33");
+  }
+}
+
+titleRef.on("value",snapshot=>{
+  const title=snapshot.val();
+  if(title){
+    document.getElementById("mainTitle").textContent=title;
+    document.getElementById("titleInput").value=title;
+  }
+});
+
+firebase.auth().signInAnonymously()
+.then(result=>{
+  userId=result.user.uid;
+  isAdmin=(userId===ADMIN_UID);
+
+  if(isAdmin){
+    document.getElementById("adminCard").classList.remove("hidden");
+  }
+
+  partsRef.on("value",snapshot=>{
+    renderParts(snapshot.val());
+  },error=>{
+    showMessage("تعذّرت قراءة البيانات: "+error.message,"#a33");
+  });
+})
+.catch(error=>{
+  showMessage("تعذّر الاتصال بقاعدة البيانات: "+error.message,"#a33");
+  console.error(error);
+});
+</script>
+</body>
+</html>
+
